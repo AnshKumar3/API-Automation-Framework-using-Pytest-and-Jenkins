@@ -1,0 +1,80 @@
+pipeline {
+    agent any
+    
+    environment {
+        AZURE_STORAGE_CONNECTION_STRING = credentials('azure-storage-connection-string')
+        AZURE_CONTAINER_NAME = 'test-reports'
+    }
+    
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+        
+        stage('Setup') {
+            steps {
+                sh '''
+                    python -m venv venv
+                    source venv/bin/activate
+                    pip install -r simple_requirements.txt
+                    mkdir -p reports
+                '''
+            }
+        }
+        
+        stage('Test') {
+            steps {
+                sh '''
+                    source venv/bin/activate
+                    pytest tests/test_users.py tests/test_posts.py \
+                        --html=reports/report.html \
+                        --self-contained-html \
+                        --cov=utils.api_client \
+                        --cov-report=html:reports/coverage_html \
+                        --junitxml=reports/junit.xml \
+                        -v
+                '''
+            }
+        }
+        
+        stage('Upload to Azure') {
+            steps {
+                sh '''
+                    source venv/bin/activate
+                    python -c "
+                    from utils.azure_uploader import AzureUploader
+                    uploader = AzureUploader()
+                    urls = uploader.upload_reports('reports')
+                    print(f'Uploaded {len(urls)} files to Azure')
+                    "
+                '''
+            }
+        }
+    }
+    
+    post {
+        always {
+            publishHTML([
+                allowMissing: false,
+                alwaysLinkToLastBuild: true,
+                keepAll: true,
+                reportDir: 'reports',
+                reportFiles: 'report.html',
+                reportName: 'Test Report'
+            ])
+            
+            publishHTML([
+                allowMissing: false,
+                alwaysLinkToLastBuild: true,
+                keepAll: true,
+                reportDir: 'reports/coverage_html',
+                reportFiles: 'index.html',
+                reportName: 'Coverage Report'
+            ])
+            
+            junit 'reports/junit.xml'
+        }
+    }
+}
